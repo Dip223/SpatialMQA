@@ -4,13 +4,13 @@ We reproduce the benchmark results of **"Can Multimodal Large Language Models Un
 
 - Authors' code: <https://github.com/ziyan-xiaoyu/SpatialMQA>
 - Dataset: [`liuziyan/SpatialMQA`](https://huggingface.co/datasets/liuziyan/SpatialMQA) on Hugging Face. It has 3,780 train, 536 validation and 1,076 test multiple-choice questions, with six possible answers: *left of, right of, in front of, behind, on/above, below*. All images come from COCO test2017.
-- Hardware: free Kaggle GPU notebooks.
+- Hardware: free Kaggle GPU notebooks (Tesla T4).
 
 ## Team
 
 | Member | Model | Folder |
 |---|---|---|
-| Member 1: Mehedi Hasan Dip | BLIP-vqa-base (direct + full fine-tune) | [`member1_dip_blip/`](member1_dip_blip/) |
+| Member 1: Mehedi Hasan Dip | BLIP-vqa-base (direct, full fine-tune, LoRA) | [`member1_dip_blip/`](member1_dip_blip/) |
 | Member 2 | InstructBLIP | to be added |
 | Member 3 | SpaceLLaVA | to be added |
 
@@ -24,16 +24,24 @@ P, R and F1 are macro-averaged over the six answer classes, and Acc is accuracy.
 
 | Setting | | P | R | F1 | Acc |
 |---|---|---:|---:|---:|---:|
-| **Direct** (no training) | Ours | **34.42** | **26.93** | **30.22** | **31.60** |
+| **B0. Direct** (zero-shot, no training) | Ours | **34.42** | **26.93** | **30.22** | **31.60** |
 | | Paper | 32.92 | 20.86 | 25.54 | 26.49 |
 | | Difference | +1.50 | +6.07 | +4.68 | +5.11 |
-| **Full fine-tune** (30 epochs) | Ours | **41.50** | **35.75** | **38.41** | **34.85** |
+| **B1. Full fine-tune** (30 epochs) | Ours | **41.50** | **35.75** | **38.41** | **34.85** |
 | | Paper | 48.12 | 31.48 | 38.06 | 33.64 |
 | | Difference | −6.62 | +4.27 | +0.35 | +1.21 |
+| **B2. LoRA** (final setting, v3) | Ours | **31.98** | **28.81** | **30.31** | **32.99** |
+| | Paper | no BLIP + LoRA row in the paper | | | |
 
-In our runs, fine-tuning improved accuracy by **+3.25 points** (31.60 → 34.85) and F1 by **+8.19 points** (30.22 → 38.41).
+- Fine-tuning improved accuracy by **+3.25 points** over direct (31.60 → 34.85) and F1 by **+8.19 points** (30.22 → 38.41).
+- LoRA (v3) is **+1.39 Acc** above direct and **−1.86 Acc** below full fine-tune. With 1,076 test questions, accuracy has a natural spread of about ±1.4 points, so the gain of LoRA over direct is within that spread. Its F1 (30.31) is equal to direct (30.22).
+- The paper reports LoRA only for BLIP2, InstructBLIP and SpaceLLaVA, so B2 is compared with our own B0 and B1.
 
-### Full fine-tune: training settings
+---
+
+### B1. Full fine-tune
+
+#### Training settings
 
 These are the same hyperparameters as the authors' script [`Code/finetune/blip-vqa-base.py`](https://github.com/ziyan-xiaoyu/SpatialMQA/blob/master/Code/finetune/blip-vqa-base.py).
 
@@ -50,7 +58,7 @@ These are the same hyperparameters as the authors' script [`Code/finetune/blip-v
 | Model selection | keep the epoch with the lowest validation loss |
 | Training time | about 2 h 47 min in total (10,037 s). Epoch 1 took about 22 min because the COCO images were downloaded and cached; every later epoch took about 5 min. |
 
-### Full fine-tune: loss
+#### Loss
 
 ![Train and validation loss per epoch](member1_dip_blip/full_finetune/loss_curve.png)
 
@@ -101,20 +109,86 @@ These are the same hyperparameters as the authors' script [`Code/finetune/blip-v
 
 </details>
 
-### What the loss shows
+#### What the loss shows
 
-1. **Best model = epoch 30.** Validation loss went down in every one of the 30 epochs, so early stopping never triggered and the last epoch was saved as the best model.
+1. **Best model = epoch 30.** Validation loss went down in every one of the 30 epochs, so early stopping never triggered.
 2. **No overfitting.** Train and validation loss stay very close the whole time (gap at epoch 30: 0.03).
-3. **Training had not fully converged.** Validation loss was still falling at the end (about −0.01 per epoch over the last five epochs). The learning rate is very small and shrinks every epoch (6e-7 → 2.8e-8), so progress becomes slow. We kept 30 epochs to stay the same as the paper.
-4. **Loss is not accuracy.** The loss is the text decoder's cross-entropy on the answer tokens. Accuracy and P/R/F1 are measured separately on the test set with the evaluation notebook.
+3. **Training had not fully converged.** Validation loss was still falling at the end (about −0.01 per epoch). We kept 30 epochs to stay the same as the paper.
+4. **Loss is not accuracy.** The loss is the text decoder's cross-entropy on the answer tokens. Accuracy and P/R/F1 are measured separately on the test set.
+
+---
+
+### B2. LoRA
+
+LoRA keeps the original BLIP weights frozen and trains only small extra matrices (adapters) added inside the layers. Notebook: [`member1_dip_blip/lora/spatialmqa_BLIP_lora.ipynb`](member1_dip_blip/lora/). Training is the same as B1 (batch 8, accumulation 2, up to 30 epochs, patience 5, LR × 0.9 per epoch, no shuffle, seed 42). LoRA rank r = 16, alpha 32, dropout 0.05. Questions are cut at 64 tokens, so no question is shortened (B1 used 32).
+
+We ran LoRA three times. We changed only two settings between runs: the learning rate and which layers get LoRA. The settings of each run were chosen after looking at the previous run's results.
+
+| Run | LR | LoRA layers | Trainable parameters | Best val loss (epoch) | Stopped at | P | R | F1 | Acc |
+|---|---|---|---|---|---|---:|---:|---:|---:|
+| v1 | 1e-4 | query, key | 2.9 M (0.81%) | 5.5412 (30) | epoch 30 | 31.66 | 36.21 | 33.78 | 28.16 |
+| v2 | 3e-4 | query, key, value | 4.1 M (1.13%) | 5.1911 (3) | early stop, epoch 9 | 48.00 | 22.59 | 30.73 | 29.93 |
+| **v3** | **1e-4** | **all attention, projection, dense, fc1, fc2** | **10.1 M (2.71%)** | **5.0826 (2)** | **early stop, epoch 8** | **31.98** | **28.81** | **30.31** | **32.99** |
+
+- **v1 under-learned.** The LR kept shrinking (×0.9 each epoch) and the loss flattened near 5.54.
+- **v2 over-fitted.** Validation loss was best at epoch 3 and then rose while training loss kept falling.
+- **v3 is our final B2.** It also over-fits after epoch 2 (validation loss 5.08 → 5.24 by epoch 8 while training loss kept falling), so the saved adapter is the one from epoch 2.
+- **LoRA's loss stays far above full fine-tune's** (best validation loss 5.08 vs 3.62). We have not tested why. One possible reason is that LoRA adapters cannot change the decoder's output layer as freely as full fine-tuning can. This is a guess.
+
+#### v3 loss
+
+![LoRA v3 loss](member1_dip_blip/lora/loss_curve_lora.png)
+
+| Epoch | Train loss | Validation loss | LR |
+|---:|---:|---:|---:|
+| 1 | 5.9704 | 5.2070 | 1.00e-04 |
+| **2** | **5.1172** | **5.0826** | **9.00e-05** |
+| 3 | 5.0488 | 5.0934 | 8.10e-05 |
+| 4 | 5.0132 | 5.0952 | 7.29e-05 |
+| 5 | 4.9868 | 5.1098 | 6.56e-05 |
+| 6 | 4.9705 | 5.1382 | 5.90e-05 |
+| 7 | 4.9504 | 5.2067 | 5.31e-05 |
+| 8 | 4.9351 | 5.2400 | 4.78e-05 |
+
+#### What the v3 predictions show
+
+We analysed `pred_blip_lora.jsonl` (v3).
+
+**1. The model says "right of" almost all the time.** It answered "right of" for 787 of 1,076 questions (73%), while the true answer is "right of" only 296 times (27.5%). A model that always answers "right of" would score 27.5% accuracy, so v3's 32.99% is only a little above that.
+
+| True answer | Questions | Correct | Recall |
+|---|---:|---:|---:|
+| right of | 296 | 250 | 84.5% |
+| below | 89 | 53 | 59.6% |
+| in front of | 161 | 25 | 15.5% |
+| behind | 151 | 12 | 7.9% |
+| left of | 279 | 15 | 5.4% |
+| on/above | 100 | 0 | 0.0% |
+
+**2. Left and right are mixed up.** Of the 279 questions whose true answer is "left of", the model answered "right of" for 237. Left and right are the cases where the viewpoint matters, so this is the kind of error SpatialMQA is meant to expose.
+
+**3. Accuracy by question type and by direction** (same breakdown as Table 5 of the paper; the question type is found with a keyword rule on the question text, so it is approximate; the rule gives 451 / 593 / 32 questions for Q1 / Q2 / Q3):
+
+| | Q1 (outside the image) | Q2 (first person) | Q3 (third person) | Ax (left/right) | Ay (front/behind) | Az (on/above, below) |
+|---|---:|---:|---:|---:|---:|---:|
+| Questions | 451 | 593 | 32 | 575 | 312 | 189 |
+| LoRA v3 Acc (%) | 36.14 | 29.51 | 53.12 | 46.09 | 11.86 | 28.04 |
+| Paper, BLIP full fine-tune | 40.93 | 36.10 | 52.94 | 39.65 | 25.64 | 28.57 |
+
+Ax looks high only because of the "right of" habit above. Ay (front/behind) is very low.
+
+**4. A formatting problem in the scoring.** The model wrote "on - above" 16 times (instead of "on/above"). 12 of those questions had the true answer "on/above". The authors' scoring only converts "on / above" (with spaces and a slash), so these count as wrong. If "on - above" were counted as "on/above", accuracy would be 34.11% instead of 32.99%. The reported numbers keep the authors' scoring unchanged.
+
+---
 
 ### Important notes
 
-- **Scoring follows the authors' code.** A prediction counts as correct if `output in answer or answer in output`. P/R/F1 are macro-averaged over the six classes. For the fine-tuned model, the output `"on / above"` is mapped to `"on/above"`, which the authors also do only in their fine-tuned script.
-- **The direct setting scores higher than the paper (+5.11 Acc).** We used the authors' prompt and scoring, so the most likely cause is a newer library version on Kaggle (transformers 5.16.1) compared with the authors' environment. We have not verified this.
+- **Scoring follows the authors' code.** A prediction counts as correct if `output in answer or answer in output`. P/R/F1 are macro-averaged over the six classes. For the fine-tuned and LoRA models, the output `"on / above"` is mapped to `"on/above"`, which the authors also do only in their fine-tuned script.
+- **The direct setting scores higher than the paper (+5.11 Acc).** We used the authors' prompt and scoring, so the most likely cause is a newer library version on Kaggle (transformers 5.x) compared with the authors' environment. We have not verified this.
 - **Fine-tuned results match the paper closely.** Our accuracy (+1.21) and F1 (+0.35) are close to the paper's. Our precision is lower and our recall higher, which roughly cancel out in F1.
-- **One small difference from the authors' training code.** Our notebook cuts questions to 32 tokens (`max_length=32`), while the authors' script pads to the tokenizer's full length and cuts nothing. By a word count, at least 94 of the 3,780 training questions (about 2.5%) and 10 of the 536 validation questions are longer than 32 tokens, so their last words (often the reference object, e.g. "...relative to the bus?") were cut during training. Test-time prediction does not cut questions. Setting `max_length=64` would remove this difference in a future run.
-- **Model weights are not in this repo.** The fine-tuned model is about 1.5 GB, which is over GitHub's 100 MB file limit. It is saved in the output of the Kaggle training notebook at `/kaggle/working/blip_finetuned/best_model`.
+- **One small difference from the authors' training code.** The B1 notebook cuts questions to 32 tokens (`max_length=32`), while the authors' script cuts nothing. By a word count, at least 94 of the 3,780 training questions (about 2.5%) and 10 of the 536 validation questions are longer than 32 tokens, so their last words were cut during training. Test-time prediction does not cut questions.
+- **LoRA settings were chosen after seeing test results.** Because v2 and v3 were set after looking at the earlier runs' test scores, B2 should be read as "LoRA with a little tuning", and the small gain of v3 over direct is not strong evidence. All three runs are reported for this reason.
+- **Model weights are not in this repo.** The fine-tuned model is about 1.5 GB, which is over GitHub's 100 MB file limit. The LoRA adapter (about 40 MB, saved at epoch 2 in `/kaggle/working/blip_lora/best_adapter`) is also not stored here; it is re-created by running the LoRA notebook.
 - **Images are not in this repo.** The notebooks download them from COCO test2017 while running, so Kaggle's **Internet** setting must be **On**.
 
 ### Files
@@ -123,24 +197,30 @@ These are the same hyperparameters as the authors' script [`Code/finetune/blip-v
 SpatialMQA/
 ├── README.md
 └── member1_dip_blip/
-    ├── spatialmqa_BLIP_direct_only.ipynb       # Direct setting on the test set
+    ├── spatialmqa_BLIP_direct_only.ipynb       # B0: Direct on the test set
     ├── pred_blip_direct.jsonl                  # one prediction per test question
     ├── results_blip_direct.json                # P / R / F1 / Acc for direct
-    └── full_finetune/
-        ├── blip-vqa-base-full-fine-tuning.ipynb  # training (30 epochs)
-        ├── training_log.txt                      # full Kaggle log of the training run
-        ├── loss_curve.png                        # train / validation loss plot
-        ├── config.txt                            # config.json of the saved best model
-        ├── generation_config.txt                 # generation_config.json of the saved best model
-        ├── blip_test_evaluation.ipynb            # evaluates direct + fine-tuned models on the test set
-        ├── pred_blip_finetuned.jsonl             # fine-tuned predictions
-        └── results_blip.json                     # P / R / F1 / Acc for both settings
+    ├── full_finetune/                          # B1
+    │   ├── blip-vqa-base-full-fine-tuning.ipynb  # training (30 epochs)
+    │   ├── training_log.txt                      # full Kaggle log of the training run
+    │   ├── loss_curve.png                        # train / validation loss plot
+    │   ├── config.txt                            # config.json of the saved best model
+    │   ├── generation_config.txt                 # generation_config.json of the saved best model
+    │   ├── blip_test_evaluation.ipynb            # evaluates direct + fine-tuned models on the test set
+    │   ├── pred_blip_finetuned.jsonl             # fine-tuned predictions
+    │   └── results_blip.json                     # P / R / F1 / Acc for both settings
+    └── lora/                                   # B2 (final run, v3)
+        ├── spatialmqa_BLIP_lora.ipynb            # LoRA training + test
+        ├── pred_blip_lora.jsonl                  # LoRA v3 predictions
+        ├── results_blip_lora.json                # P / R / F1 / Acc and LoRA settings
+        ├── loss_log.json                         # per-epoch losses
+        └── loss_curve_lora.png                   # train / validation loss plot
 ```
 
 ### How to reproduce on Kaggle
 
 For every notebook, open the right-hand **Settings** panel and set **Accelerator: GPU T4** and **Internet: On**.
 
-1. **Direct:** run `spatialmqa_BLIP_direct_only.ipynb` with **Run All**. No training is needed.
-2. **Fine-tune:** run `blip-vqa-base-full-fine-tuning.ipynb` with **Save Version → Save & Run All (Commit)**. It takes about 3 hours, and the trained model is saved to `/kaggle/working/blip_finetuned/best_model`.
-3. **Evaluate:** open `blip_test_evaluation.ipynb`, go to **Add Input → Your Work**, add the fine-tuning notebook from step 2, then click **Save & Run All (Commit)**. The results appear in `results_blip.json`.
+1. **B0, Direct:** run `spatialmqa_BLIP_direct_only.ipynb` with **Run All**. No training is needed.
+2. **B1, Full fine-tune:** run `blip-vqa-base-full-fine-tuning.ipynb` with **Save Version → Save & Run All (Commit)**. It takes about 3 hours, and the trained model is saved to `/kaggle/working/blip_finetuned/best_model`. Then open `blip_test_evaluation.ipynb`, go to **Add Input → Your Work**, add the fine-tuning notebook, and click **Save & Run All (Commit)**.
+3. **B2, LoRA:** run `spatialmqa_BLIP_lora.ipynb`. In the Settings cell use `LR = 1e-4` and `LORA_TARGETS = ["query", "key", "value", "qkv", "projection", "dense", "fc1", "fc2"]` (these are the v3 values). It trains and tests in one notebook and takes about 50 minutes.

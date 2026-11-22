@@ -1,0 +1,41 @@
+{
+  "ours_lora": {
+    "P": 31.98,
+    "R": 28.81,
+    "F1": 30.31,
+    "Acc": 32.99,
+    "n": 1076
+  },
+  "ref_direct": {
+    "P": 34.42,
+    "R": 26.93,
+    "F1": 30.22,
+    "Acc": 31.6
+  },
+  "ref_full_finetune": {
+    "P": 41.5,
+    "R": 35.75,
+    "F1": 38.41,
+    "Acc": 34.85
+  },
+  "lora": {
+    "r": 16,
+    "alpha": 32,
+    "dropout": 0.05,
+    "targets": [
+      "query",
+      "key",
+      "value",
+      "qkv",
+      "projection",
+      "dense",
+      "fc1",
+      "fc2"
+    ],
+    "lr": 0.0001
+  },
+  "best_val_loss": 5.082586715470499,
+  "epochs_run": 8,
+  "smoke_test": false,
+  "total_time": "0h49m"
+}
